@@ -105,16 +105,49 @@ const geocodeAddress = async (address) => {
   throw new Error(`Could not geocode target string location: ${address}`);
 };
 
+const INVOICE_TIMEZONE = "America/Tijuana";
+
+function formatInTimeZoneISO(input, timeZone = INVOICE_TIMEZONE) {
+  if (!input) return "";
+
+  // If it's already a date-only string like "2026-12-03", keep it as-is
+  if (typeof input === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input.trim())) {
+    return input.trim();
+  }
+
+  const date = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(date.getTime())) return String(input);
+
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+    timeZoneName: "longOffset",
+  }).formatToParts(date);
+
+  const get = (type) => parts.find((p) => p.type === type)?.value;
+  const rawOffset = get("timeZoneName")?.replace("GMT", "") || "+00:00";
+  const offset = rawOffset === "" ? "+00:00" : rawOffset;
+  const ms = String(date.getMilliseconds()).padStart(3, "0");
+
+  return `${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}:${get("second")}.${ms}${offset}`;
+}
+
 function mapLoadToInvoicePayload(load, liveAdjustments = []) {
-  const targetAdjustments = liveAdjustments.map(adj => ({
+  const targetAdjustments = liveAdjustments.map((adj) => ({
     id: adj.id || crypto.randomUUID(),
     description: adj.description,
     type: adj.type,
-    amountCents: adj.amountCents
+    amountCents: adj.amountCents,
   }));
 
   const targetStops = (load.stops || [])
-    .filter((s) => ["pickup", "delivery"].includes(s.type.toLowerCase()))
+    .filter((s) => ["pickup", "delivery"].includes((s.type || "").toLowerCase()))
     .map((s) => {
       const fullLocationString = (s.location || "").trim();
       let displayCity = fullLocationString;
@@ -130,13 +163,16 @@ function mapLoadToInvoicePayload(load, liveAdjustments = []) {
         extractedZip = match[3];
       }
 
+      const rawStart = s.appointment_time || s.window_start || "";
+      const rawEnd = s.window_end || "";
+
       return {
         type: s.type.charAt(0).toUpperCase() + s.type.slice(1),
         city: displayCity,
         state: extractedState,
         zip: extractedZip,
-        datetime: s.appointment_time || s.window_start || "",
-        datetime2: s.window_end || "",
+        datetime: formatInTimeZoneISO(rawStart),
+        datetime2: formatInTimeZoneISO(rawEnd),
       };
     });
 
@@ -144,8 +180,8 @@ function mapLoadToInvoicePayload(load, liveAdjustments = []) {
     id: String(load.invoice_number || load._id || ""),
     load_number: load.load_number || "",
     load_number_label: "Shipment",
-    date: load.invoiced_at || load._creationTime || new Date().toISOString(),
-    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    date: formatInTimeZoneISO(load.invoiced_at || load._creationTime || new Date()),
+    timezone: INVOICE_TIMEZONE,
     carrier: {
       name: load.carrier?.name || "",
       address: load.carrier?.address || "",
@@ -167,8 +203,8 @@ function mapLoadToInvoicePayload(load, liveAdjustments = []) {
         notes: `Truck# ${load.truck?.truck_number || ""}, Trailer# ${load.equipment?.equipment_number || ""}`,
         quantity: 1,
         cost: load.rate ? Number(load.rate) / 100 : 0,
-        stops: targetStops
-      }
+        stops: targetStops,
+      },
     ],
     color: "134A9E",
     secondaryColor: "134A9E",
