@@ -145,6 +145,29 @@ function formatInTimeZoneISO(input, timeZone = INVOICE_TIMEZONE) {
   return `${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}:${get("second")}.${ms}${offset}`;
 }
 
+function toUtcMinus8WallClockZ(input) {
+  if (!input) return "";
+
+  // Preserve date-only strings like "2026-12-03"
+  if (typeof input === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input.trim())) {
+    return input.trim();
+  }
+
+  // Treat naive "YYYY-MM-DD HH:mm:ss" / "YYYY-MM-DDTHH:mm:ss" without offset as UTC
+  let normalized = input;
+  if (
+    typeof input === "string" &&
+    /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(input.trim())
+  ) {
+    normalized = input.trim().replace(" ", "T") + "Z";
+  }
+
+  const date = input instanceof Date ? input : new Date(normalized);
+  if (Number.isNaN(date.getTime())) return String(input);
+
+  const OFFSET_MS = -8 * 60 * 60 * 1000; // UTC-8
+  return new Date(date.getTime() + OFFSET_MS).toISOString();
+}
 function mapLoadToInvoicePayload(load, liveAdjustments = []) {
   const targetAdjustments = liveAdjustments.map((adj) => ({
     id: adj.id || crypto.randomUUID(),
@@ -178,8 +201,8 @@ function mapLoadToInvoicePayload(load, liveAdjustments = []) {
         city: displayCity,
         state: extractedState,
         zip: extractedZip,
-        datetime: formatInTimeZoneISO(rawStart),
-        datetime2: formatInTimeZoneISO(rawEnd),
+        datetime: toUtcMinus8WallClockZ(rawStart),
+        datetime2: toUtcMinus8WallClockZ(rawEnd),
       };
     });
 
@@ -441,7 +464,7 @@ export const InvoiceTabContent = React.memo(({ loadData, carrierData }) => {
   };
 
   const handleStartEditRate = () => {
-    setRateDraft(rate/100);
+    setRateDraft(rate / 100);
     setEditingSection("rate");
   };
 
@@ -569,7 +592,7 @@ export const InvoiceTabContent = React.memo(({ loadData, carrierData }) => {
     <div className="grid gap-6 lg:grid-cols-12 items-start p-1">
       {/* LEFT COLUMN: EDITABLE CONTROLS */}
       <div className="lg:col-span-5 space-y-4 pr-1">
-        
+
         {/* 1. GENERAL & TERMS */}
         <Card>
           <CardHeader className="flex flex-row items-center justify-between">
@@ -746,7 +769,7 @@ export const InvoiceTabContent = React.memo(({ loadData, carrierData }) => {
                   type="number"
                   step="1"
                   disabled={editingSection !== "rate"}
-                  value={editingSection === "rate" ? rateDraft : rate/100}
+                  value={editingSection === "rate" ? rateDraft : rate / 100}
                   onChange={(e) => setRateDraft(e.target.value)}
                   className="pl-8 h-8 text-xs"
                 />
